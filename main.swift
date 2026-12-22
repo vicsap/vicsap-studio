@@ -237,6 +237,7 @@ class Controller: NSObject, NSApplicationDelegate {
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     defaults.register(defaults: [
+      "updates": 1,
       "order": [0, 1, 7, 2, 4, 5, 3, 6, 8], "full8": 1, "full3": 1, "full6": 1, "mini2": 1,
       "mini3": 1, "mini4": 1, "mini5": 1, "mini6": 1, "mini8": 1,
     ])
@@ -409,6 +410,18 @@ class Controller: NSObject, NSApplicationDelegate {
     defaults.removePersistentDomain(forName: testDomain)
     quit()
   }
+}
+if CommandLine.arguments.contains("--check-release") {
+  let done = DispatchSemaphore(value: 0)
+  latestRelease(officialRepo) { release in
+    if let release = release, let version = release.version,
+      let file = release.download(officialRepo)
+    {
+      print("Latest", version, file.absoluteString)
+      done.signal()
+    }
+  }
+  exit(done.wait(timeout: .now() + 20) == .success ? 0 : 1)
 }
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)

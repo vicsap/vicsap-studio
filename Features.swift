@@ -32,13 +32,14 @@ func smartReport() -> String {
   }
   return results.isEmpty ? "SMART недоступен" : results.joined(separator: " · ")
 }
-var repo: String { defaults.string(forKey: "releaseRepo") ?? "" }
+let officialRepo = "vicsap/vicsap-studio"
+var repo: String { defaults.string(forKey: "releaseRepo") ?? officialRepo }
 extension Preferences {
   @objc func configureRepo() {
     let a = NSAlert()
     a.messageText = "Источник обновлений"
     a.informativeText =
-      "Репозиторий GitHub для сборок Studio в формате владелец/проект. Пустое поле отключает проверку."
+      "Публичный GitHub-репозиторий в формате владелец/проект. Официальный источник — vicsap/vicsap-studio. Пустое поле отключает проверку."
     let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
     input.stringValue = repo
     a.accessoryView = input
@@ -60,18 +61,49 @@ extension Preferences {
     refresh()
   }
 }
-func latestVersion() -> String? {
-  for path in ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
-  where FileManager.default.isExecutableFile(atPath: path) {
-    if let data = output(path, ["api", "repos/" + repo + "/releases/latest", "--jq", ".tag_name"]) {
-      let tag = String(decoding: data, as: UTF8.self).trimmingCharacters(
-        in: .whitespacesAndNewlines)
-      if tag.range(of: "^v?[0-9]+[.][0-9]+[.][0-9]+$", options: .regularExpression) != nil {
-        return tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-      }
-    }
+struct PublishedRelease: Decodable {
+  struct Asset: Decodable { let name: String }
+  let tag_name: String
+  let assets: [Asset]
+  let draft: Bool
+  let prerelease: Bool
+  var version: String? {
+    guard !draft && !prerelease,
+      tag_name.range(of: "^v?[0-9]+[.][0-9]+[.][0-9]+$", options: .regularExpression) != nil
+    else { return nil }
+    return tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name
   }
-  return nil
+  func download(_ source: String) -> URL? {
+    guard
+      let file = assets.first(where: {
+        $0.name.range(of: "^Vicsap-Studio-[0-9.]+[.]zip$", options: .regularExpression) != nil
+      }), version != nil
+    else { return nil }
+    return URL(
+      string: "https://github.com/" + source + "/releases/download/" + tag_name + "/" + file.name)
+  }
+}
+func latestRelease(_ source: String, completion: @escaping (PublishedRelease?) -> Void) {
+  guard let url = URL(string: "https://api.github.com/repos/" + source + "/releases/latest") else {
+    completion(nil)
+    return
+  }
+  var request = URLRequest(
+    url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+  request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+  request.setValue("Vicsap-Studio", forHTTPHeaderField: "User-Agent")
+  let session = URLSession(configuration: .ephemeral)
+  session.dataTask(with: request) { data, response, _ in
+    guard (response as? HTTPURLResponse)?.statusCode == 200, let data = data,
+      let release = try? JSONDecoder().decode(PublishedRelease.self, from: data),
+      release.version != nil
+    else {
+      completion(nil)
+      return
+    }
+    completion(release)
+  }.resume()
+  session.finishTasksAndInvalidate()
 }
 func widgetProcess(_ name: String) -> Bool {
   let lower = name.lowercased()
@@ -144,25 +176,43 @@ extension Preferences {
     }
     guard !checking else { return }
     checking = true
+    let source = repo
     defaults.set(Date(), forKey: "lastCheck")
-    DispatchQueue.global(qos: .utility).async {
-      let tag = latestVersion()
+    latestRelease(source) { release in
       DispatchQueue.main.async { [self] in
         checking = false
-        guard let tag = tag else {
+        guard source == repo else { return }
+        guard let release = release, let tag = release.version else {
           if manual {
             message(
-              "Проверка недоступна",
-              "Нужны GitHub CLI, вход в аккаунт и доступ к релизам " + repo + ".", true)
+              "Не удалось проверить обновления",
+              "Проверьте интернет и доступность релизов " + source + ".", true)
           }
           return
         }
         let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
         let newer = tag.compare(current, options: .numeric) == .orderedDescending
-        if manual || newer {
-          message(
-            newer ? "Вышла версия " + tag : "Установлена актуальная версия",
-            "Установлена " + current + " · GitHub " + tag, true)
+        guard newer || manual else { return }
+        let a = NSAlert()
+        a.messageText = newer ? "Доступна Vicsap Studio " + tag : "Обновлений нет"
+        a.informativeText = "Установлена " + current + " · GitHub " + tag + "\n" + source
+        let file = release.download(source)
+        if newer && file != nil {
+          a.addButton(withTitle: "Скачать ZIP")
+          a.informativeText += "\nРаспакуйте архив, завершите Studio и замените приложение."
+        }
+        a.addButton(withTitle: "Открыть релиз")
+        a.addButton(withTitle: "Закрыть")
+        NSApp.activate(ignoringOtherApps: true)
+        let selected =
+          a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        if newer, let file = file, selected == 0 {
+          NSWorkspace.shared.open(file)
+        } else if selected == (newer && file != nil ? 1 : 0),
+          let url = URL(
+            string: "https://github.com/" + source + "/releases/tag/" + release.tag_name)
+        {
+          NSWorkspace.shared.open(url)
         }
       }
     }
