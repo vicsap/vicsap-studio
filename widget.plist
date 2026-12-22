@@ -1,0 +1,10 @@
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>MacWidget</string>
+<key>CFBundleIdentifier</key><string>com.vicsap.monitor.studio.widget</string>
+<key>CFBundleName</key><string>Vicsap Studio Widget</string>
+<key>CFBundleDisplayName</key><string>Vicsap Studio</string>
+<key>CFBundlePackageType</key><string>XPC!</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>NSExtension</key><dict><key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string></dict>
+</dict></plist>
